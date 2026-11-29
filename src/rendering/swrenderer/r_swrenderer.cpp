@@ -181,9 +181,9 @@ void FSoftwareRenderer::RenderView(player_t *player, DCanvas *target, void *vide
 	r_viewpoint = mScene.MainThread()->Viewport->viewpoint;
 	r_viewwindow = mScene.MainThread()->Viewport->viewwindow;
 
-	r_viewpoint.ViewLevel->canvasTextureInfo.UpdateAll([&](AActor *camera, FCanvasTexture *camtex, double fov)
+	r_viewpoint.ViewLevel->canvasTextureInfo.UpdateAll([&](const FCanvasTextureEntry &entry)
 	{
-		RenderTextureView(camtex, camera, fov);
+		RenderTextureView(entry.Texture, entry.Viewpoint.Get(), entry.FOV);
 	});
 }
 

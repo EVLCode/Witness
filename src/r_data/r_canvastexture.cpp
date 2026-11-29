@@ -37,7 +37,8 @@
 //
 //==========================================================================
 
-void FCanvasTextureInfo::Add (AActor *viewpoint, FTextureID picnum, double fov)
+void FCanvasTextureInfo::Add (AActor *viewpoint, FTextureID picnum, double fov, bool mirrorMainView,
+	double mirrorHeight, double mirrorZOffset, double mirrorPitchOffset)
 {
 	FCanvasTexture *texture;
 
@@ -59,12 +60,17 @@ void FCanvasTextureInfo::Add (AActor *viewpoint, FTextureID picnum, double fov)
 	{
 		auto probe = &List[index];
 		// Yes, change its assignment to this new camera
-		if (probe->Viewpoint != viewpoint || probe->FOV != fov)
+		if (probe->Viewpoint != viewpoint || probe->FOV != fov ||
+			probe->MirrorMainView != mirrorMainView || probe->MirrorHeight != mirrorHeight)
 		{
 			texture->bFirstUpdate = true;
 		}
 		probe->Viewpoint = viewpoint;
 		probe->FOV = fov;
+		probe->MirrorMainView = mirrorMainView;
+		probe->MirrorHeight = mirrorHeight;
+		probe->MirrorZOffset = mirrorZOffset;
+		probe->MirrorPitchOffset = mirrorPitchOffset;
 		return;
 	}
 	// No, create a new assignment
@@ -73,6 +79,10 @@ void FCanvasTextureInfo::Add (AActor *viewpoint, FTextureID picnum, double fov)
 	probe->Texture = texture;
 	probe->PicNum = picnum;
 	probe->FOV = fov;
+	probe->MirrorMainView = mirrorMainView;
+	probe->MirrorHeight = mirrorHeight;
+	probe->MirrorZOffset = mirrorZOffset;
+	probe->MirrorPitchOffset = mirrorPitchOffset;
 	texture->bFirstUpdate = true;
 }
 
@@ -84,7 +94,8 @@ void FCanvasTextureInfo::Add (AActor *viewpoint, FTextureID picnum, double fov)
 //
 //==========================================================================
 
-void SetCameraToTexture(AActor *viewpoint, const FString &texturename, double fov)
+static void SetCameraToTextureInternal(AActor *viewpoint, const FString &texturename, double fov,
+	bool mirrorMainView, double mirrorHeight, double mirrorZOffset, double mirrorPitchOffset)
 {
 	FTextureID textureid = TexMan.CheckForTexture(texturename.GetChars(), ETextureType::Wall, FTextureManager::TEXMAN_Overridable);
 	if (textureid.isValid())
@@ -93,9 +104,21 @@ void SetCameraToTexture(AActor *viewpoint, const FString &texturename, double fo
 		auto tex = TexMan.GetGameTexture(textureid);
 		if (tex && tex->isHardwareCanvas()) // Q: how to deal with the software renderer here?
 		{
-			viewpoint->Level->canvasTextureInfo.Add(viewpoint, textureid, fov);
+			viewpoint->Level->canvasTextureInfo.Add(viewpoint, textureid, fov, mirrorMainView,
+				mirrorHeight, mirrorZOffset, mirrorPitchOffset);
 		}
 	}
+}
+
+void SetCameraToTexture(AActor *viewpoint, const FString &texturename, double fov)
+{
+	SetCameraToTextureInternal(viewpoint, texturename, fov, false, 0.0, 0.0, 0.0);
+}
+
+void SetCameraToTextureMirrorView(AActor *viewpoint, const FString &texturename, double fov,
+	double mirrorHeight, double mirrorZOffset, double mirrorPitchOffset)
+{
+	SetCameraToTextureInternal(viewpoint, texturename, fov, true, mirrorHeight, mirrorZOffset, mirrorPitchOffset);
 }
 
 //==========================================================================
@@ -106,13 +129,13 @@ void SetCameraToTexture(AActor *viewpoint, const FString &texturename, double fo
 //
 //==========================================================================
 
-void FCanvasTextureInfo::UpdateAll(std::function<void(AActor *, FCanvasTexture *, double fov)> callback)
+void FCanvasTextureInfo::UpdateAll(std::function<void(const FCanvasTextureEntry &)> callback)
 {
 	for (auto &probe : List)
 	{
 		if (probe.Viewpoint != nullptr && probe.Texture->bNeedsUpdate)
 		{
-			callback(probe.Viewpoint, probe.Texture, probe.FOV);
+			callback(probe);
 		}
 	}
 }
@@ -155,6 +178,10 @@ void FCanvasTextureInfo::Serialize(FSerializer &arc)
 							arc("viewpoint", probe.Viewpoint)
 								("fov", probe.FOV)
 								("texture", probe.PicNum)
+								("mirrorMainView", probe.MirrorMainView)
+								("mirrorHeight", probe.MirrorHeight)
+								("mirrorZOffset", probe.MirrorZOffset)
+								("mirrorPitchOffset", probe.MirrorPitchOffset)
 								.EndObject();
 						}
 					}
@@ -172,11 +199,19 @@ void FCanvasTextureInfo::Serialize(FSerializer &arc)
 			FTextureID picnum;
 			while (arc.BeginObject(nullptr))
 			{
+				bool mirrorMainView = false;
+				double mirrorHeight = 0.0;
+				double mirrorZOffset = 0.0;
+				double mirrorPitchOffset = 0.0;
 				arc("viewpoint", viewpoint)
 					("fov", fov)
 					("texture", picnum)
+					("mirrorMainView", mirrorMainView)
+					("mirrorHeight", mirrorHeight)
+					("mirrorZOffset", mirrorZOffset)
+					("mirrorPitchOffset", mirrorPitchOffset)
 					.EndObject();
-				Add(viewpoint, picnum, fov);
+				Add(viewpoint, picnum, fov, mirrorMainView, mirrorHeight, mirrorZOffset, mirrorPitchOffset);
 			}
 			arc.EndArray();
 		}

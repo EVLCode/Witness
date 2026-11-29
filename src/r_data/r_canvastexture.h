@@ -34,6 +34,10 @@ struct FCanvasTextureEntry
 	FCanvasTexture *Texture;
 	FTextureID PicNum;
 	double FOV;
+	bool MirrorMainView = false;
+	double MirrorHeight = 0.0;
+	double MirrorZOffset = 0.0;
+	double MirrorPitchOffset = 0.0;
 };
 
 
@@ -41,8 +45,9 @@ struct FCanvasTextureInfo
 {
 	TArray<FCanvasTextureEntry> List;
 
-	void Add (AActor *viewpoint, FTextureID picnum, double fov);
-	void UpdateAll (std::function<void(AActor *, FCanvasTexture *, double fov)> callback);
+	void Add (AActor *viewpoint, FTextureID picnum, double fov, bool mirrorMainView = false,
+		double mirrorHeight = 0.0, double mirrorZOffset = 0.0, double mirrorPitchOffset = 0.0);
+	void UpdateAll (std::function<void(const FCanvasTextureEntry &)> callback);
 	void EmptyList ();
 	void Serialize(FSerializer &arc);
 	void Mark();

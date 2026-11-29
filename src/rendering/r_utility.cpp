@@ -959,16 +959,144 @@ static void R_DoActorTickerAngleChanges(player_t* const player, DRotator& angles
 	}
 }
 
+EXTERN_CVAR(Float, chase_dist)
+EXTERN_CVAR(Float, chase_height)
+
+//==========================================================================
+//
+// R_CompleteSetupFrame
+//
+//==========================================================================
+
+void R_CompleteSetupFrame(FRenderViewpoint& viewPoint, const FViewWindow& viewWindow, AActor* const actor,
+	const FRenderViewpoint* mirrorSource)
+{
+	// Update any spotlights to offset the camera's actual angle.
+	for (auto l : viewPoint.camera->AttachedLights)
+	{
+		if (l->IsSpot() && l->IsActive())
+		{
+			l->Yaw = viewPoint.Angles.Yaw;
+			if (!l->IsExplicitPitch())
+				l->Pitch = viewPoint.Angles.Pitch;
+		}
+	}
+
+	viewPoint.SetViewAngle(viewWindow);
+
+	// Keep the view within the sector's floor and ceiling unless OoB rendering is enabled.
+	if (viewPoint.sector->PortalBlocksMovement(sector_t::ceiling) && (!viewPoint.bDoOob || !V_IsHardwareRenderer()))
+	{
+		const double z = viewPoint.sector->ceilingplane.ZatPoint(viewPoint.Pos) - 4.0;
+		if (viewPoint.Pos.Z > z)
+			viewPoint.Pos.Z = z;
+	}
+
+	if (viewPoint.sector->PortalBlocksMovement(sector_t::floor) && (!viewPoint.bDoOob || !V_IsHardwareRenderer()))
+	{
+		const double z = viewPoint.sector->floorplane.ZatPoint(viewPoint.Pos) + 4.0;
+		if (viewPoint.Pos.Z < z)
+			viewPoint.Pos.Z = z;
+	}
+
+	viewPoint.extralight = mirrorSource != nullptr && actor->Level == mirrorSource->ViewLevel
+		? mirrorSource->extralight
+		: viewPoint.camera->player != nullptr ? viewPoint.camera->player->extralight : 0;
+
+	// Select colormap based on the viewpoint's sector and position.
+	unsigned int newBlend = 0u;
+	const TArray<lightlist_t>& lightlist = viewPoint.sector->e->XFloor.lightlist;
+	if (lightlist.Size() > 0)
+	{
+		for (size_t i = 0u; i < lightlist.Size(); ++i)
+		{
+			const secplane_t& plane = (i < lightlist.Size() - 1u) ? lightlist[i + 1u].plane : viewPoint.sector->floorplane;
+			int viewSide = plane.PointOnSide(viewPoint.Pos);
+			// Reverse the direction of the test if the plane was downward facing.
+			if (plane.fC() < 0.0)
+				viewSide = -viewSide;
+
+			if (viewSide > 0)
+			{
+				// 3d floor fog is rendered as a blending value. If no alpha is set, use 50%.
+				PalEntry blend = lightlist[i].blend;
+				if (!blend.a && blend != 0)
+					blend.a = 128u;
+
+				newBlend = blend.d;
+				break;
+			}
+		}
+	}
+	else
+	{
+		const sector_t* const sec = viewPoint.sector->GetHeightSec();
+		if (sec != nullptr)
+		{
+			newBlend = sec->floorplane.PointOnSide(viewPoint.Pos) < 0
+				? sec->bottommap
+				: sec->ceilingplane.PointOnSide(viewPoint.Pos) < 0
+				? sec->topmap
+				: sec->midmap;
+
+			if (APART(newBlend) == 0u && newBlend >= fakecmaps.Size())
+				newBlend = 0u;
+		}
+	}
+
+	// Don't override testblend unless entering a sector with a different blend.
+	if (R_OldBlend != newBlend)
+		R_OldBlend = newBlend;
+
+	++validcount;
+
+	if (r_clearbuffer != 0)
+	{
+		int color = 0;
+		int hom = r_clearbuffer;
+		if (hom == 3)
+			hom = ((screen->FrameTime / 128) & 1) + 1;
+		if (hom == 1)
+			color = GPalette.BlackIndex;
+		else if (hom == 2)
+			color = GPalette.WhiteIndex;
+		else if (hom == 4)
+			color = (screen->FrameTime / 32) & 255;
+		else
+			color = pr_hom();
+
+		screen->SetClearColor(color);
+		SWRenderer->SetClearColor(color);
+	}
+	else if (r_distance_cull_type < 2)
+	{
+		screen->SetClearColor(GPalette.BlackIndex);
+	}
+	else
+	{
+		if (actor->Level->cullcolor == 0) actor->Level->cullcolor = PalEntry(gl_cullcolor);
+		screen->SetClearColorPal(actor->Level->cullcolor);
+		SWRenderer->SetClearColor(actor->Level->cullcolor);
+	}
+
+	const double radPitch = viewPoint.Angles.Pitch.Normalized180().Radians();
+	const double angx = cos(radPitch);
+	const double angy = sin(radPitch) * actor->Level->info->pixelstretch;
+	const double alen = sqrt(angx * angx + angy * angy);
+
+	viewPoint.HWAngles.Pitch = FAngle::fromRad((float)asin(angy / alen));
+	viewPoint.HWAngles.Roll = FAngle::fromDeg(viewPoint.Angles.Roll.Degrees());
+	viewPoint.ViewActor = viewPoint.showviewer ? nullptr : actor;
+}
+
 //==========================================================================
 //
 // R_SetupFrame
 //
 //==========================================================================
 
-EXTERN_CVAR(Float, chase_dist)
-EXTERN_CVAR(Float, chase_height)
-
-void R_SetupFrame(FRenderViewpoint& viewPoint, const FViewWindow& viewWindow, AActor* const actor)
+void R_SetupFrame(FRenderViewpoint& viewPoint, const FViewWindow& viewWindow, AActor* const actor,
+	const FRenderViewpoint* mirrorSource, double mirrorHeight, double mirrorZOffset, double mirrorPitchOffset)
 {
 	viewPoint.TicFrac = I_GetTimeFrac();
 	if (cl_capfps || r_NoInterpolate)
@@ -1051,6 +1179,7 @@ void R_SetupFrame(FRenderViewpoint& viewPoint, const FViewWindow& viewWindow, AA
 	}
 
 	const auto& mainView = r_viewpoint;
+	const bool useMirrorSource = mirrorSource != nullptr && actor->Level == mirrorSource->ViewLevel;
 	AActor* const client = players[consoleplayer].mo;
 	const bool matchPlayer = gamestate != GS_TITLELEVEL && viewPoint.camera->player == nullptr && (viewPoint.camera->renderflags2 & RF2_CAMFOLLOWSPLAYER);
 	const bool usePawn = matchPlayer ? mainView.camera != client : false;
@@ -1180,137 +1309,26 @@ void R_SetupFrame(FRenderViewpoint& viewPoint, const FViewWindow& viewWindow, AA
 
 	R_InterpolateView(viewPoint, player, viewPoint.TicFrac, iView);
 
-	// Update any spotlights to offset the camera's actual angle.
-	for (auto l : viewPoint.camera->AttachedLights)
+	if (useMirrorSource)
 	{
-		if (l->IsSpot() && l->IsActive())
-		{
-			l->Yaw = viewPoint.Angles.Yaw;
-			if (!l->IsExplicitPitch())
-				l->Pitch = viewPoint.Angles.Pitch;
-		}
+		viewPoint.Pos = { mirrorSource->Pos.XY(), 2.0 * mirrorHeight - mirrorSource->Pos.Z + mirrorZOffset };
+		viewPoint.ActorPos = viewPoint.Pos;
+		viewPoint.Angles.Yaw = mirrorSource->Angles.Yaw;
+		viewPoint.Angles.Pitch = DAngle::fromDeg(clamp(
+			-mirrorSource->Angles.Pitch.Degrees() + mirrorPitchOffset, -89.9, 89.9));
+		viewPoint.Angles.Roll = -mirrorSource->Angles.Roll;
+		viewPoint.sector = viewPoint.ViewLevel->PointInRenderSubsector(viewPoint.Pos)->sector;
+		viewPoint.Path[0] = {
+			mirrorSource->Path[0].XY(),
+			2.0 * mirrorHeight - mirrorSource->Path[0].Z + mirrorZOffset
+		};
+		viewPoint.Path[1] = {
+			mirrorSource->Path[1].XY(),
+			2.0 * mirrorHeight - mirrorSource->Path[1].Z + mirrorZOffset
+		};
 	}
 
-	viewPoint.SetViewAngle(viewWindow);
-
-	// Keep the view within the sector's floor and ceiling
-	// But allow VPSF_ALLOWOUTOFBOUNDS camera viewpoints to go out of bounds when using hardware renderer
-	if (viewPoint.sector->PortalBlocksMovement(sector_t::ceiling) && (!viewPoint.bDoOob || !V_IsHardwareRenderer()))
-	{
-		const double z = viewPoint.sector->ceilingplane.ZatPoint(viewPoint.Pos) - 4.0;
-		if (viewPoint.Pos.Z > z)
-			viewPoint.Pos.Z = z;
-	}
-
-	if (viewPoint.sector->PortalBlocksMovement(sector_t::floor) && (!viewPoint.bDoOob || !V_IsHardwareRenderer()))
-	{
-		const double z = viewPoint.sector->floorplane.ZatPoint(viewPoint.Pos) + 4.0;
-		if (viewPoint.Pos.Z < z)
-			viewPoint.Pos.Z = z;
-	}
-
-	viewPoint.extralight = viewPoint.camera->player != nullptr ? viewPoint.camera->player->extralight : 0;
-
-	// killough 3/20/98, 4/4/98: select colormap based on player status
-	// [RH] Can also select a blend
-	unsigned int newBlend = 0u;
-	const TArray<lightlist_t>& lightlist = viewPoint.sector->e->XFloor.lightlist;
-	if (lightlist.Size() > 0)
-	{
-		for (size_t i = 0u; i < lightlist.Size(); ++i)
-		{
-			const secplane_t& plane = (i < lightlist.Size() - 1u) ? lightlist[i + 1u].plane : viewPoint.sector->floorplane;
-			int viewSide = plane.PointOnSide(viewPoint.Pos);
-
-			// Reverse the direction of the test if the plane was downward facing.
-			// We want to know if the view is above it, whatever its orientation may be.
-			if (plane.fC() < 0.0)
-				viewSide = -viewSide;
-
-			if (viewSide > 0)
-			{
-				// 3d floor 'fog' is rendered as a blending value.
-				PalEntry blend = lightlist[i].blend;
-
-				// If no alpha is set, use 50%.
-				if (!blend.a && blend != 0)
-					blend.a = 128u;
-
-				newBlend = blend.d;
-				break;
-			}
-		}
-	}
-	else
-	{
-		const sector_t* const sec = viewPoint.sector->GetHeightSec();
-		if (sec != nullptr)
-		{
-			newBlend = sec->floorplane.PointOnSide(viewPoint.Pos) < 0
-				? sec->bottommap
-				: sec->ceilingplane.PointOnSide(viewPoint.Pos) < 0
-				? sec->topmap
-				: sec->midmap;
-
-			if (APART(newBlend) == 0u && newBlend >= fakecmaps.Size())
-				newBlend = 0u;
-		}
-	}
-
-	// [RH] Don't override testblend unless entering a sector with a
-	//		blend different from the previous sector's. Same goes with
-	//		NormalLight's maps pointer.
-	if (R_OldBlend != newBlend)
-		R_OldBlend = newBlend;
-
-	++validcount;
-
-	if (r_clearbuffer != 0)
-	{
-		int color = 0;
-		int hom = r_clearbuffer;
-		if (hom == 3)
-			hom = ((screen->FrameTime / 128) & 1) + 1;
-		if (hom == 1)
-			color = GPalette.BlackIndex;
-		else if (hom == 2)
-			color = GPalette.WhiteIndex;
-		else if (hom == 4)
-			color = (screen->FrameTime / 32) & 255;
-		else
-			color = pr_hom();
-
-		screen->SetClearColor(color);
-		SWRenderer->SetClearColor(color);
-	}
-	else
-	{
-		if (r_distance_cull_type < 2)
-		{
-			screen->SetClearColor(GPalette.BlackIndex);
-		}
-		else
-		{
-			if (actor->Level->cullcolor == 0) actor->Level->cullcolor = PalEntry(gl_cullcolor);
-			screen->SetClearColorPal(actor->Level->cullcolor);
-			SWRenderer->SetClearColor(actor->Level->cullcolor);
-		}
-    }
-	
-	// And finally some info that is needed for the hardware renderer
-
-	// Scale the pitch to account for the pixel stretching, because the playsim doesn't know about this and treats it as 1:1.
-	// However, to set up a projection matrix this needs to be adjusted.
-	const double radPitch = viewPoint.Angles.Pitch.Normalized180().Radians();
-	const double angx = cos(radPitch);
-	const double angy = sin(radPitch) * actor->Level->info->pixelstretch;
-	const double alen = sqrt(angx*angx + angy*angy);
-
-	viewPoint.HWAngles.Pitch = FAngle::fromRad((float)asin(angy / alen));
-	viewPoint.HWAngles.Roll = FAngle::fromDeg(viewPoint.Angles.Roll.Degrees());
-
-	// ViewActor only gets set if the camera actor shouldn't be rendered.
-	viewPoint.ViewActor = viewPoint.showviewer ? nullptr : actor;
+	R_CompleteSetupFrame(viewPoint, viewWindow, actor, useMirrorSource ? mirrorSource : nullptr);
 }
 
 CUSTOM_CVAR(Float, maxviewpitch, 90.f, CVAR_ARCHIVE | CVAR_SERVERINFO)

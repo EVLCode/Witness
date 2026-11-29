@@ -94,11 +94,20 @@ void CollectLights(FLevelLocals* Level)
 //
 //-----------------------------------------------------------------------------
 
-sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bounds, float fov, float ratio, float fovratio, bool mainview, bool toscreen)
+sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bounds, float fov, float ratio,
+	float fovratio, bool mainview, bool toscreen, const FRenderViewpoint* mirrorSource,
+	double mirrorHeight, double mirrorZOffset, double mirrorPitchOffset, bool prepared)
 {
 	auto& RenderState = *screen->RenderState();
 
-	R_SetupFrame(mainvp, r_viewwindow, camera);
+	if (!prepared)
+	{
+		if (mirrorSource != nullptr && camera->Level == mirrorSource->ViewLevel)
+		{
+			mainvp.FieldOfView = DAngle::fromDeg(fov);
+		}
+		R_SetupFrame(mainvp, r_viewwindow, camera, mirrorSource, mirrorHeight, mirrorZOffset, mirrorPitchOffset);
+	}
 
 	if (mainview && toscreen && !(camera->Level->flags3 & LEVEL3_NOSHADOWMAP) && camera->Level->HasDynamicLights && gl_light_shadowmap && screen->allowSSBO() && (screen->hwcaps & RFL_SHADER_STORAGE_BUFFER))
 	{
@@ -350,7 +359,6 @@ sector_t* RenderView(player_t* player)
 
 		// NoInterpolateView should have no bearing on camera textures, but needs to be preserved for the main view below.
 		bool saved_niv = NoInterpolateView;
-		NoInterpolateView = false;
 
 		// Shader start time does not need to be handled per level. Just use the one from the camera to render from.
 		if (player->camera)
@@ -371,21 +379,37 @@ sector_t* RenderView(player_t* player)
 			}
 		}
 
+		NoInterpolateView = saved_niv;
+		R_SetupFrame(r_viewpoint, r_viewwindow, player->camera);
+		bool main_niv = NoInterpolateView;
+		NoInterpolateView = false;
+
 		// prepare all camera textures that have been used in the last frame.
 		// This must be done for all levels, not just the primary one!
 		for (auto Level : AllLevels())
 		{
-			Level->canvasTextureInfo.UpdateAll([&](AActor* camera, FCanvasTexture* camtex, double fov)
+			Level->canvasTextureInfo.UpdateAll([&](const FCanvasTextureEntry& entry)
 				{
+					AActor* camera = entry.Viewpoint.Get();
+					auto camtex = entry.Texture;
 					screen->RenderTextureView(camtex, [=](IntRect& bounds)
 						{
 							FRenderViewpoint texvp;
 							float ratio = camtex->aspectRatio / Level->info->pixelstretch;
-							RenderViewpoint(texvp, camera, &bounds, fov, ratio, ratio, false, false);
+							if (entry.MirrorMainView)
+							{
+								RenderViewpoint(texvp, camera, &bounds, entry.FOV, ratio, ratio, false, false,
+									&r_viewpoint, entry.MirrorHeight, entry.MirrorZOffset, entry.MirrorPitchOffset);
+							}
+							else
+							{
+								RenderViewpoint(texvp, camera, &bounds, entry.FOV, ratio, ratio, false, false);
+							}
 						});
 				});
 		}
-		NoInterpolateView = saved_niv;
+		NoInterpolateView = main_niv;
+		R_CompleteSetupFrame(r_viewpoint, r_viewwindow, player->camera);
 
 		// now render the main view
 		float fovratio;
@@ -401,7 +425,8 @@ sector_t* RenderView(player_t* player)
 
 		screen->ImageTransitionScene(true); // Only relevant for Vulkan.
 
-		retsec = RenderViewpoint(r_viewpoint, player->camera, NULL, r_viewpoint.FieldOfView.Degrees(), ratio, fovratio, true, true);
+		retsec = RenderViewpoint(r_viewpoint, player->camera, NULL, r_viewpoint.FieldOfView.Degrees(),
+			ratio, fovratio, true, true, nullptr, 0.0, 0.0, 0.0, true);
 	}
 	All.Unclock();
 	return retsec;

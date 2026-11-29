@@ -100,6 +100,8 @@ struct SkillInfo native
 extend struct TexMan
 {
 	native static void SetCameraToTexture(Actor viewpoint, String texture, double fov);
+	native static void SetCameraToTextureMirrorView(Actor viewpoint, String texture, double fov,
+		double mirrorHeight, double mirrorZOffset = 0, double mirrorPitchOffset = 0);
 	native static void SetCameraTextureAspectRatio(String texture, double aspectScale, bool useTextureRatio = true);
 	deprecated("3.8", "Use Level.ReplaceTextures() instead") static void ReplaceTextures(String from, String to, int flags)
 	{

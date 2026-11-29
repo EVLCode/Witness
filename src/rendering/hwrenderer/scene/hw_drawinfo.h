@@ -346,7 +346,9 @@ public:
 };
 
 void CleanSWDrawer();
-sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bounds, float fov, float ratio, float fovratio, bool mainview, bool toscreen);
+sector_t* RenderViewpoint(FRenderViewpoint& mainvp, AActor* camera, IntRect* bounds, float fov, float ratio,
+	float fovratio, bool mainview, bool toscreen, const FRenderViewpoint* mirrorSource = nullptr,
+	double mirrorHeight = 0.0, double mirrorZOffset = 0.0, double mirrorPitchOffset = 0.0, bool prepared = false);
 void WriteSavePic(player_t* player, FileWriter* file, int width, int height);
 sector_t* RenderView(player_t* player);
 

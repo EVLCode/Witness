@@ -65,6 +65,8 @@ void PrintPickupMessage(bool localview, const FString &str);
 
 
 void SetCameraToTexture(AActor *viewpoint, const FString &texturename, double fov);
+void SetCameraToTextureMirrorView(AActor *viewpoint, const FString &texturename, double fov,
+	double mirrorHeight, double mirrorZOffset, double mirrorPitchOffset);
 
 DEFINE_ACTION_FUNCTION_NATIVE(_TexMan, SetCameraToTexture, SetCameraToTexture)
 {
@@ -73,6 +75,19 @@ DEFINE_ACTION_FUNCTION_NATIVE(_TexMan, SetCameraToTexture, SetCameraToTexture)
 	PARAM_STRING(texturename); // [ZZ] there is no point in having this as FTextureID because it's easier to refer to a cameratexture by name and it isn't executed too often to cache it.
 	PARAM_FLOAT(fov);
 	SetCameraToTexture(viewpoint, texturename, fov);
+	return 0;
+}
+
+DEFINE_ACTION_FUNCTION_NATIVE(_TexMan, SetCameraToTextureMirrorView, SetCameraToTextureMirrorView)
+{
+	PARAM_PROLOGUE;
+	PARAM_OBJECT(viewpoint, AActor);
+	PARAM_STRING(texturename);
+	PARAM_FLOAT(fov);
+	PARAM_FLOAT(mirrorHeight);
+	PARAM_FLOAT(mirrorZOffset);
+	PARAM_FLOAT(mirrorPitchOffset);
+	SetCameraToTextureMirrorView(viewpoint, texturename, fov, mirrorHeight, mirrorZOffset, mirrorPitchOffset);
 	return 0;
 }
 

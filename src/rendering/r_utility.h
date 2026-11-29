@@ -154,7 +154,11 @@ void R_ClearInterpolationPath();
 void R_AddInterpolationPoint(const DVector3a &vec);
 void R_SetViewSize (int blocks);
 void R_SetFOV (FRenderViewpoint &viewpoint, DAngle fov);
-void R_SetupFrame(FRenderViewpoint& viewPoint, const FViewWindow& viewWindow, AActor* const camera);
+void R_SetupFrame(FRenderViewpoint& viewPoint, const FViewWindow& viewWindow, AActor* const camera,
+	const FRenderViewpoint* mirrorSource = nullptr, double mirrorHeight = 0.0, double mirrorZOffset = 0.0,
+	double mirrorPitchOffset = 0.0);
+void R_CompleteSetupFrame(FRenderViewpoint& viewPoint, const FViewWindow& viewWindow, AActor* const camera,
+	const FRenderViewpoint* mirrorSource = nullptr);
 void R_SetViewAngle (FRenderViewpoint &viewpoint, const FViewWindow &viewwindow);
 
 // Called by startup code.
